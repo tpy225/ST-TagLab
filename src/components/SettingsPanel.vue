@@ -24,6 +24,31 @@ import Icon from '@/components/Icon.vue';
 import TlbSelect from '@/components/TlbSelect.vue';
 import type { TlbArtistPreset, TlbBotProfile, TlbNaiEndpoint, TlbVibe } from '@/types';
 
+/* ---- 存储占用诊断(排查 localStorage 写满导致画师串等保存丢失) ---- */
+const storageStat = reactive({ settingsKb: 0, totalKb: 0, top: [] as { key: string; kb: number }[] });
+
+function refreshStorageStat(): void {
+  try {
+    const own = localStorage.getItem('tlb_settings')?.length ?? 0;
+    let total = 0;
+    const rows: { key: string; kb: number }[] = [];
+    for (let i = 0; i < localStorage.length; i++) {
+      const key = localStorage.key(i) ?? '';
+      const len = localStorage.getItem(key)?.length ?? 0;
+      total += len;
+      rows.push({ key, kb: Math.round(len / 102.4) / 10 });
+    }
+    rows.sort((a, b) => b.kb - a.kb);
+    storageStat.settingsKb = Math.round(own / 102.4) / 10;
+    storageStat.totalKb = Math.round(total / 102.4) / 10;
+    storageStat.top = rows.slice(0, 3);
+  } catch (e) {
+    console.error('[TagLab] 读取存储占用失败', e);
+  }
+}
+
+refreshStorageStat();
+
 /* ---- 三向同步(柏宝绘 / 智绘姬 / 小白X)---- */
 type SyncSource = 'baibai' | 'chatu8' | 'xiaobaix';
 
@@ -1126,6 +1151,15 @@ const RESOURCE_LINKS = [
           <div class="tlb-row">
             <span class="tlb-hint tlb-grow">本会话图片缓存(关闭面板后也会自动释放)</span>
             <button class="tlb-btn tlb-btn--sm" @click="clearImgCache">清除缓存</button>
+          </div>
+          <div class="tlb-row" style="align-items: flex-start">
+            <span class="tlb-hint tlb-grow">
+              localStorage 已用 {{ storageStat.totalKb }} KB / 约 5000 KB，本插件 {{ storageStat.settingsKb }} KB（画师串 {{ settings.artistPresets.length }} 条）
+              <template v-if="storageStat.top.length">
+                <br />占用最大：{{ storageStat.top.map(t => `${t.key} ${t.kb}KB`).join('、') }}
+              </template>
+            </span>
+            <button class="tlb-btn tlb-btn--sm" @click="refreshStorageStat">刷新</button>
           </div>
         </div>
       </div>

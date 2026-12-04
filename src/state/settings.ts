@@ -356,28 +356,48 @@ let saveTimer: ReturnType<typeof setTimeout> | null = null;
 /** 落盘失败提示只弹一次,避免后续每次变更都刷屏。 */
 let saveFailWarned = false;
 
+/** 真正写 localStorage;失败时打印体积并提示一次。 */
+function writeSettings(): void {
+  let json = '';
+  try {
+    json = JSON.stringify(settings);
+    localStorage.setItem(STORAGE_KEY, json);
+    saveFailWarned = false;
+  } catch (e) {
+    console.error(`[TagLab] 设置保存失败(${json.length} 字符 / 约 ${Math.round(json.length / 1024)} KB)`, e);
+    if (!saveFailWarned) {
+      saveFailWarned = true;
+      notify('error', '设置无法写入本地存储(可能已满),新增的画师串等刷新后会丢失。请导出备份,并清理水印贴纸等大体积数据。');
+    }
+  }
+}
+
+/** 立即落盘:关闭/隐藏页面时调用,避免防抖窗口内的改动随页面一起丢掉。 */
+export function flushSettings(): void {
+  if (saveTimer) {
+    clearTimeout(saveTimer);
+    saveTimer = null;
+  }
+  writeSettings();
+}
+
 watch(
   settings,
   () => {
     // 防抖落盘:滑块拖动时会高频触发
     if (saveTimer) clearTimeout(saveTimer);
-    saveTimer = setTimeout(() => {
-      let json = '';
-      try {
-        json = JSON.stringify(settings);
-        localStorage.setItem(STORAGE_KEY, json);
-        saveFailWarned = false;
-      } catch (e) {
-        console.error(`[TagLab] 设置保存失败(${json.length} 字符 / 约 ${Math.round(json.length / 1024)} KB)`, e);
-        if (!saveFailWarned) {
-          saveFailWarned = true;
-          notify('error', '设置无法写入本地存储(可能已满),新增的画师串等刷新后会丢失。请导出备份,并清理水印贴纸等大体积数据。');
-        }
-      }
-    }, 150);
+    saveTimer = setTimeout(writeSettings, 150);
   },
   { deep: true },
 );
+
+if (typeof window !== 'undefined') {
+  // 酒馆在手机上是 PWA/单页,切后台可能直接被杀;这两种时机都要先落盘
+  window.addEventListener('pagehide', flushSettings);
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState === 'hidden') flushSettings();
+  });
+}
 
 /**
  * 旧版把贴纸 dataURL 存在水印样式配置里(占 localStorage 配额),这里迁移到
