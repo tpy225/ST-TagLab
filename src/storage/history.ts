@@ -8,7 +8,7 @@
 import type { TlbHistoryMeta } from '@/types';
 
 const DB_NAME = 'st-taglab';
-const DB_VERSION = 4;
+const DB_VERSION = 5;
 
 let dbPromise: Promise<IDBDatabase> | null = null;
 
@@ -35,6 +35,10 @@ function openDb(): Promise<IDBDatabase> {
       // v4:水印贴纸(settings 只留 stickerId,dataURL 存这里,避免撑爆 localStorage)
       if (!db.objectStoreNames.contains('watermark-sticker')) {
         db.createObjectStore('watermark-sticker', { keyPath: 'id' });
+      }
+      // v5:设置兜底(localStorage 写满时整份设置落这里,启动时按时间戳择优)
+      if (!db.objectStoreNames.contains('settings')) {
+        db.createObjectStore('settings', { keyPath: 'id' });
       }
     };
     req.onsuccess = () => resolve(req.result);

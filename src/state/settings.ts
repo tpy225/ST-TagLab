@@ -11,6 +11,7 @@ import { NAI_OFFICIAL_URL, OFFICIAL_ENDPOINT_ID, naiDefaultQualityTags, naiDefau
 import { removeArtistPreview } from '@/state/artistPreviews';
 import { addWatermarkSticker } from '@/state/watermarkStickers';
 import { artistDraft, artistEditor } from '@/state/ui';
+import { tx } from '@/storage/history';
 import { notify } from '@/st/toast';
 import type { TlbArtistParams, TlbArtistPreset, TlbBotProfile, TlbBotPrompt, TlbNaiEndpoint, TlbQuickTag, TlbSettings } from '@/types';
 
@@ -356,18 +357,37 @@ let saveTimer: ReturnType<typeof setTimeout> | null = null;
 /** 落盘失败提示只弹一次,避免后续每次变更都刷屏。 */
 let saveFailWarned = false;
 
-/** 真正写 localStorage;失败时打印体积并提示一次。 */
+/** localStorage 上次成功落盘的时间戳;与 IndexedDB 兜底副本比较,决定启动时用哪份。 */
+const STORAGE_AT_KEY = 'tlb_settings_at';
+
+/** localStorage 写满时的兜底副本(整份设置,含画师串)。 */
+interface SettingsBackup {
+  id: 'main';
+  json: string;
+  updatedAt: number;
+}
+
+/** 写 IndexedDB 兜底副本;失败只记日志(此时确实没地方存了)。 */
+function saveSettingsBackup(json: string): void {
+  void tx<IDBValidKey>('settings', 'readwrite', s => s.put({ id: 'main', json, updatedAt: Date.now() } satisfies SettingsBackup)).catch(
+    e => console.error('[TagLab] 设置兜底写入 IndexedDB 失败', e),
+  );
+}
+
+/** 真正写 localStorage;失败时落 IndexedDB 兜底并提示一次。 */
 function writeSettings(): void {
   let json = '';
   try {
     json = JSON.stringify(settings);
     localStorage.setItem(STORAGE_KEY, json);
+    localStorage.setItem(STORAGE_AT_KEY, String(Date.now()));
     saveFailWarned = false;
   } catch (e) {
-    console.error(`[TagLab] 设置保存失败(${json.length} 字符 / 约 ${Math.round(json.length / 1024)} KB)`, e);
+    console.error(`[TagLab] 设置写入 localStorage 失败(${json.length} 字符 / 约 ${Math.round(json.length / 1024)} KB),改用 IndexedDB 兜底`, e);
+    if (json) saveSettingsBackup(json);
     if (!saveFailWarned) {
       saveFailWarned = true;
-      notify('error', '设置无法写入本地存储(可能已满),新增的画师串等刷新后会丢失。请导出备份,并清理水印贴纸等大体积数据。');
+      notify('error', '本地存储写满,设置已暂存到 IndexedDB:会话内照常使用,但酒馆自己的设置可能存不住,建议清理其他插件的缓存。');
     }
   }
 }
@@ -379,6 +399,26 @@ export function flushSettings(): void {
     saveTimer = null;
   }
   writeSettings();
+}
+
+/**
+ * 启动时择优:若 IndexedDB 兜底副本比 localStorage 那份新(配额写满期间改的),
+ * 就用它覆盖内存设置并试写回 localStorage。原地替换,保持 settings 引用不变。
+ */
+export async function hydrateSettings(): Promise<void> {
+  try {
+    const rec = await tx<SettingsBackup | undefined>('settings', 'readonly', s => s.get('main'));
+    if (!rec || typeof rec.json !== 'string') return;
+    const localAt = Number(localStorage.getItem(STORAGE_AT_KEY) ?? 0) || 0;
+    if (rec.updatedAt <= localAt) return; // localStorage 那份不旧,照常用
+    const parsed = normalize({ ...defaultSettings(), ...(JSON.parse(rec.json) as Partial<TlbSettings>) });
+    for (const key of Object.keys(settings)) delete (settings as Record<string, unknown>)[key];
+    Object.assign(settings, parsed);
+    writeSettings(); // 空间可能已被腾出,顺手写回 localStorage
+    console.log('[TagLab] 已从 IndexedDB 恢复设置(localStorage 曾写满)');
+  } catch (e) {
+    console.error('[TagLab] 设置兜底读取失败', e);
+  }
 }
 
 watch(

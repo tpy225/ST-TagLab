@@ -8,7 +8,7 @@
  */
 import App from '@/App.vue';
 import { injectMenuButton } from '@/menu';
-import { settings } from '@/state/settings';
+import { hydrateSettings, settings } from '@/state/settings';
 // 这两行让 Vite 把全局样式打进 dist/index.css(随后注入 shadow root)
 import '@/styles/base.css';
 import '@/styles/theme.css';
@@ -85,6 +85,8 @@ async function mount(): Promise<void> {
   shadow.appendChild(container);
 
   await warmPixelFont();
+  // localStorage 写满时设置会存到 IndexedDB,这里先择优恢复再挂载,避免画廊/画师串闪一下旧值
+  await hydrateSettings();
   createApp(App).mount(container);
 }
 
