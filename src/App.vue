@@ -16,6 +16,7 @@ import WatermarkStudio from '@/components/WatermarkStudio.vue';
 import { loadHistory } from '@/state/historyList';
 import { loadVibes } from '@/state/vibeList';
 import { loadArtistPreviews } from '@/state/artistPreviews';
+import { loadWatermarkStickers } from '@/state/watermarkStickers';
 import { settings } from '@/state/settings';
 import { ui } from '@/state/ui';
 
@@ -82,6 +83,7 @@ onMounted(() => {
   void loadHistory(); // 启动即载一次,画廊/回填直接可用
   void loadVibes(); // vibe 列表,生成时叠加用
   void loadArtistPreviews(); // 同步导入的画师串预览图缓存
+  void loadWatermarkStickers(); // 水印贴纸缓存(正文在 IndexedDB)
   void nextTick(syncOpaqueTokens);
 });
 

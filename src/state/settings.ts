@@ -9,7 +9,9 @@ import { reactive, watch } from 'vue';
 
 import { NAI_OFFICIAL_URL, OFFICIAL_ENDPOINT_ID, naiDefaultQualityTags, naiDefaultUndesired } from '@/constants';
 import { removeArtistPreview } from '@/state/artistPreviews';
+import { addWatermarkSticker } from '@/state/watermarkStickers';
 import { artistDraft, artistEditor } from '@/state/ui';
+import { notify } from '@/st/toast';
 import type { TlbArtistParams, TlbArtistPreset, TlbBotProfile, TlbBotPrompt, TlbNaiEndpoint, TlbQuickTag, TlbSettings } from '@/types';
 
 const STORAGE_KEY = 'tlb_settings';
@@ -351,6 +353,8 @@ function load(): TlbSettings {
 export const settings = reactive<TlbSettings>(load());
 
 let saveTimer: ReturnType<typeof setTimeout> | null = null;
+/** 落盘失败提示只弹一次,避免后续每次变更都刷屏。 */
+let saveFailWarned = false;
 
 watch(
   settings,
@@ -358,15 +362,43 @@ watch(
     // 防抖落盘:滑块拖动时会高频触发
     if (saveTimer) clearTimeout(saveTimer);
     saveTimer = setTimeout(() => {
+      let json = '';
       try {
-        localStorage.setItem(STORAGE_KEY, JSON.stringify(settings));
+        json = JSON.stringify(settings);
+        localStorage.setItem(STORAGE_KEY, json);
+        saveFailWarned = false;
       } catch (e) {
-        console.error('[TagLab] 设置保存失败', e);
+        console.error(`[TagLab] 设置保存失败(${json.length} 字符 / 约 ${Math.round(json.length / 1024)} KB)`, e);
+        if (!saveFailWarned) {
+          saveFailWarned = true;
+          notify('error', '设置无法写入本地存储(可能已满),新增的画师串等刷新后会丢失。请导出备份,并清理水印贴纸等大体积数据。');
+        }
       }
     }, 150);
   },
   { deep: true },
 );
+
+/**
+ * 旧版把贴纸 dataURL 存在水印样式配置里(占 localStorage 配额),这里迁移到
+ * IndexedDB 并改存 stickerId;迁移后 deep watch 会把不含 base64 的设置重新落盘。
+ */
+async function migrateLegacyWatermarkStickers(): Promise<void> {
+  for (const preset of settings.watermarkPresets) {
+    const legacy = (preset.config as { stickerDataUrl?: unknown }).stickerDataUrl;
+    if (typeof legacy !== 'string' || !legacy) continue;
+    const id = newId('wms');
+    try {
+      await addWatermarkSticker(id, legacy);
+      preset.config.stickerId = id;
+      delete (preset.config as { stickerDataUrl?: string }).stickerDataUrl;
+    } catch (e) {
+      console.error('[TagLab] 水印贴纸迁移失败', e);
+    }
+  }
+}
+
+void migrateLegacyWatermarkStickers();
 
 /** 当前生效的接入点(恒非空:normalize 兜底回落第一条)。 */
 export function activeEndpoint(): TlbNaiEndpoint {

@@ -8,6 +8,7 @@ import { computed, nextTick, onMounted, onUnmounted, reactive, ref, watch } from
 
 import { history } from '@/state/historyList';
 import { settings, newId } from '@/state/settings';
+import { addWatermarkSticker, loadWatermarkStickers, removeWatermarkSticker, stickerUrlOf } from '@/state/watermarkStickers';
 import type { TlbWatermarkConfig } from '@/types';
 import { cachedImage, ui } from '@/state/ui';
 import { notify } from '@/st/toast';
@@ -69,6 +70,7 @@ function startObserving(): void {
 onMounted(() => {
   window.addEventListener('keydown', onKey, true);
   void nextTick(startObserving);
+  void loadWatermarkStickers(); // 兜底:App 启动未完成时也能取到贴纸
 });
 onUnmounted(() => {
   window.removeEventListener('keydown', onKey, true);
@@ -105,7 +107,7 @@ const cfg = reactive<TlbWatermarkConfig>({
   gapMul: 2.2,
   position: 9,
   marginPct: 3,
-  stickerDataUrl: '',
+  stickerId: '',
   stickerSizePct: 12,
 });
 
@@ -160,8 +162,11 @@ function loadSticker(dataUrl: string): Promise<HTMLImageElement> {
   return p;
 }
 
+/** 当前贴纸的 dataURL(从 IndexedDB 缓存按 id 取;空串 = 没贴纸)。 */
+const stickerSrc = computed(() => stickerUrlOf(cfg.stickerId));
+
 watch(
-  () => cfg.stickerDataUrl,
+  stickerSrc,
   dataUrl => {
     stickerImg.value = null;
     if (!dataUrl) {
@@ -170,7 +175,7 @@ watch(
     }
     stickerReady = loadSticker(dataUrl)
       .then(img => {
-        if (cfg.stickerDataUrl === dataUrl) stickerImg.value = img;
+        if (stickerSrc.value === dataUrl) stickerImg.value = img;
         void nextTick(redraw);
       })
       .catch(() => notify('error', '贴纸读取失败'));
@@ -190,16 +195,36 @@ function onStickerFile(e: Event): void {
     return;
   }
   const reader = new FileReader();
-  reader.onload = () => {
-    cfg.stickerDataUrl = String(reader.result);
+  reader.onload = async () => {
+    const dataUrl = String(reader.result);
+    const id = newId('wms');
+    try {
+      await addWatermarkSticker(id, dataUrl);
+    } catch (err) {
+      console.error('[TagLab] 贴纸保存失败', err);
+      notify('error', '贴纸保存失败(本地存储不可用)');
+      return;
+    }
+    const old = cfg.stickerId;
+    cfg.stickerId = id;
     cfg.mode = 'sticker';
+    releaseStickerIfUnused(old);
   };
   reader.readAsDataURL(file);
   (e.target as HTMLInputElement).value = '';
 }
 
 function clearSticker(): void {
-  cfg.stickerDataUrl = '';
+  const old = cfg.stickerId;
+  cfg.stickerId = '';
+  releaseStickerIfUnused(old);
+}
+
+/** 贴纸已不被任何已保存样式引用时,从 IndexedDB 删除。 */
+function releaseStickerIfUnused(id?: string): void {
+  if (!id) return;
+  if (settings.watermarkPresets.some(p => p.config.stickerId === id)) return;
+  void removeWatermarkSticker(id).catch(() => notify('error', '贴纸清理失败'));
 }
 
 /* ══════════════ 绘制(预览/输出共用,纯相对值) ══════════════ */
@@ -429,6 +454,7 @@ function deletePreset(): void {
   const idx = settings.watermarkPresets.indexOf(p);
   settings.watermarkPresets.splice(idx, 1);
   presetSel.value = '';
+  releaseStickerIfUnused(p.config.stickerId ?? '');
 }
 </script>
 
@@ -475,11 +501,11 @@ function deletePreset(): void {
         <!-- 貼紙:上傳與參數 -->
         <template v-if="cfg.mode === 'sticker'">
           <input ref="fileInputEl" type="file" accept="image/png,image/*" hidden @change="onStickerFile" />
-          <button v-if="!cfg.stickerDataUrl" class="tlb-wm__upload" @click="pickSticker">
+          <button v-if="!stickerSrc" class="tlb-wm__upload" @click="pickSticker">
             <Icon name="plus" /> 上傳貼紙(透明 PNG 為佳)
           </button>
           <div v-else class="tlb-wm__stickerbar">
-            <img :src="cfg.stickerDataUrl" class="tlb-wm__stickerthumb" alt="貼紙預覽" />
+            <img :src="stickerSrc" class="tlb-wm__stickerthumb" alt="貼紙預覽" />
             <button class="tlb-btn tlb-btn--ghost tlb-btn--sm" @click="pickSticker">更換</button>
             <button class="tlb-btn tlb-btn--ghost tlb-btn--sm" @click="clearSticker">移除</button>
           </div>

@@ -205,8 +205,8 @@ export interface TlbWatermarkConfig {
   position: number;
   /** 邊距:佔短邊百分比。 */
   marginPct: number;
-  /** 貼紙 PNG 的 data URL(與樣式一起存 localStorage)。 */
-  stickerDataUrl?: string;
+  /** 貼紙圖片 id(正文 dataURL 在 IndexedDB 'watermark-sticker' store)。 */
+  stickerId?: string;
   /** 貼紙寬度:佔短邊百分比。 */
   stickerSizePct?: number;
 }

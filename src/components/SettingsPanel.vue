@@ -12,6 +12,7 @@ import { DEFAULT_BOT_PROMPT_ID, SHORT_BOT_PROMPT_ID, newId, settings } from '@/s
 import { history, wipeHistory } from '@/state/historyList';
 import { loadVibes, vibeList, wipeVibes } from '@/state/vibeList';
 import { artistPreviews, setArtistPreview } from '@/state/artistPreviews';
+import { addWatermarkSticker, watermarkStickers } from '@/state/watermarkStickers';
 import { saveVibe } from '@/storage/vibes';
 import { clearImageUrlCache } from '@/state/ui';
 import { notify } from '@/st/toast';
@@ -591,6 +592,8 @@ async function downloadJson(): Promise<void> {
     vibeGroups: settings.vibeGroups,
     quickTags: settings.quickTags,
     watermarkPresets: settings.watermarkPresets,
+    // 贴纸正文在 IndexedDB,备份里单独带上(样式只存 stickerId)
+    watermarkStickers: Object.entries(watermarkStickers).map(([id, dataUrl]) => ({ id, dataUrl })),
   };
   const blob = new Blob([JSON.stringify(payload)], { type: 'application/json' });
   const url = URL.createObjectURL(blob);
@@ -675,6 +678,27 @@ async function importJson(file: File): Promise<void> {
         );
         if (r.added || r.updated) parts.push(`${key} +${r.added}/改${r.updated}`);
       }
+
+      // 水印贴纸:样式只存 stickerId,正文恢复到 IndexedDB
+      let stickers = 0;
+      for (const s of Array.isArray(data.watermarkStickers) ? data.watermarkStickers : []) {
+        const rec = s as { id?: unknown; dataUrl?: unknown };
+        if (typeof rec.id === 'string' && rec.id && typeof rec.dataUrl === 'string' && rec.dataUrl) {
+          await addWatermarkSticker(rec.id, rec.dataUrl);
+          stickers++;
+        }
+      }
+      // 兼容旧备份:贴纸 dataURL 内联在样式配置里,迁到 IndexedDB
+      for (const p of settings.watermarkPresets) {
+        const legacy = (p.config as { stickerDataUrl?: unknown }).stickerDataUrl;
+        if (typeof legacy !== 'string' || !legacy) continue;
+        const id = newId('wms');
+        await addWatermarkSticker(id, legacy);
+        p.config.stickerId = id;
+        delete (p.config as { stickerDataUrl?: string }).stickerDataUrl;
+        stickers++;
+      }
+      if (stickers) parts.push(`贴纸 ${stickers}`);
     }
 
     notify('success', parts.join('；') || '文件里没有可导入的内容');

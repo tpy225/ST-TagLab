@@ -8,7 +8,7 @@
 import type { TlbHistoryMeta } from '@/types';
 
 const DB_NAME = 'st-taglab';
-const DB_VERSION = 3;
+const DB_VERSION = 4;
 
 let dbPromise: Promise<IDBDatabase> | null = null;
 
@@ -31,6 +31,10 @@ function openDb(): Promise<IDBDatabase> {
       // v3:画师串预览图(从柏宝绘/智绘姬/小白X 同步进来的快照,keyPath id = 画师串 id)
       if (!db.objectStoreNames.contains('artist-preview')) {
         db.createObjectStore('artist-preview', { keyPath: 'id' });
+      }
+      // v4:水印贴纸(settings 只留 stickerId,dataURL 存这里,避免撑爆 localStorage)
+      if (!db.objectStoreNames.contains('watermark-sticker')) {
+        db.createObjectStore('watermark-sticker', { keyPath: 'id' });
       }
     };
     req.onsuccess = () => resolve(req.result);
