@@ -37,6 +37,25 @@ export async function addHistory(meta: TlbHistoryMeta, blob: Blob): Promise<void
   await saveHistory(meta, blob);
   history.items.unshift(meta);
   ui.currentId = meta.id;
+  bumpGenCount();
+}
+
+/* ══════════════ 累计生图次数 ══════════════ */
+
+const GEN_COUNT_KEY = 'tlb_gen_count';
+
+/** 插件内累计成功生图次数(独立 localStorage 计数,不随清空历史归零)。 */
+export const genStats = reactive({
+  count: Number(localStorage.getItem(GEN_COUNT_KEY) ?? 0) || 0,
+});
+
+function bumpGenCount(): void {
+  genStats.count += 1;
+  try {
+    localStorage.setItem(GEN_COUNT_KEY, String(genStats.count));
+  } catch {
+    /* 写满时保持内存计数即可 */
+  }
 }
 
 export async function removeHistory(id: string): Promise<void> {

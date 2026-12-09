@@ -12,7 +12,8 @@
  */
 import { computed, onMounted, reactive, ref, watch } from 'vue';
 
-import { history, loadHistory, removeHistory, wipeHistory, allImageTags, batchAddTags, batchToggleTag, parseTags } from '@/state/historyList';
+import { history, loadHistory, removeHistory, wipeHistory, allImageTags, batchAddTags, batchToggleTag, genStats, parseTags } from '@/state/historyList';
+import { fetchAccountStatus } from '@/nai/client';
 import { imageUrl, ui } from '@/state/ui';
 import { notify } from '@/st/toast';
 import Icon from '@/components/Icon.vue';
@@ -20,8 +21,38 @@ import { useIsMobile } from '@/use/useIsMobile';
 
 const isMobile = useIsMobile();
 
+/* ══════════════ 帳戶狀態(NAI 點數 / V5 額度) ══════════════ */
+
+const account = reactive<{
+  loading: boolean;
+  anlas: number | null;
+  v5: number | null;
+  v5Negative: boolean;
+  error: string;
+}>({ loading: false, anlas: null, v5: null, v5Negative: false, error: '' });
+
+async function refreshAccount(): Promise<void> {
+  if (account.loading) return;
+  account.loading = true;
+  account.error = '';
+  try {
+    const st = await fetchAccountStatus();
+    account.anlas = st.anlas;
+    account.v5 = st.v5Percent;
+    account.v5Negative = st.v5Negative;
+  } catch (e) {
+    account.error = e instanceof Error ? e.message : String(e);
+  } finally {
+    account.loading = false;
+  }
+}
+
+const formatNum = (n: number): string => n.toLocaleString('en-US');
+const formatV5 = (n: number): string => (Number.isInteger(n) ? `${n}%` : `${n.toFixed(1)}%`);
+
 onMounted(() => {
   if (!history.loaded) void loadHistory();
+  void refreshAccount();
 });
 
 type GalMode = 'view' | 'batch' | 'compare';
@@ -230,6 +261,18 @@ function openBatchWatermark(): void {
 
 <template>
   <div class="tlb-gal" :class="{ 'tlb-gal--mobile': isMobile }">
+    <!-- 狀態欄:累計生圖 / NAI 點數 / V5 額度 -->
+    <div class="tlb-gal__stats" :title="account.error">
+      <span class="tlb-gal__stat"><b>{{ genStats.count }}</b> 次生圖</span>
+      <span class="tlb-gal__stat">NAI 點數 <b>{{ account.anlas === null ? '—' : formatNum(account.anlas) }}</b></span>
+      <span class="tlb-gal__stat" :class="{ 'tlb-gal__stat--danger': account.v5Negative }">
+        V5 額度 <b>{{ account.v5 === null ? '—' : formatV5(account.v5) }}</b>
+      </span>
+      <button class="tlb-gal__statrefresh" title="重新整理帳戶狀態" @click="refreshAccount">
+        <Icon name="refresh" :size="12" :spin="account.loading" />
+      </button>
+    </div>
+
     <!-- 工具栏 -->
     <div class="tlb-gal__toolbar">
       <!-- 默认:两个入口键 -->
@@ -386,6 +429,50 @@ function openBatchWatermark(): void {
   gap: 10px;
   padding: 14px 0;
   min-height: 0;
+}
+
+/* ---- 狀態欄 ---- */
+.tlb-gal__stats {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  padding: 6px 10px;
+  border: 1px solid var(--tlb-line);
+  border-radius: var(--tlb-radius-sm);
+  background: var(--tlb-surface-2);
+  font-size: 12px;
+  color: var(--tlb-ink-soft);
+  flex-wrap: wrap;
+}
+
+.tlb-gal__stat b {
+  color: var(--tlb-ink);
+  font-weight: 600;
+}
+
+.tlb-gal__stat--danger b {
+  color: var(--tlb-danger);
+}
+
+.tlb-gal__statrefresh {
+  margin-left: auto;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 22px;
+  height: 22px;
+  border: none;
+  border-radius: 50%;
+  background: transparent;
+  color: var(--tlb-ink-muted);
+  cursor: pointer;
+  transition: color var(--tlb-dur) var(--tlb-ease), background var(--tlb-dur) var(--tlb-ease);
+}
+
+.tlb-gal__statrefresh:hover {
+  color: var(--tlb-ink);
+  background: var(--tlb-surface);
 }
 
 /* ---- 工具栏 ---- */
@@ -654,5 +741,11 @@ function openBatchWatermark(): void {
 
 .tlb-gal--mobile .tlb-gal__clearall {
   display: none;
+}
+
+.tlb-gal--mobile .tlb-gal__stats {
+  gap: 10px;
+  font-size: 11px;
+  padding: 5px 8px;
 }
 </style>

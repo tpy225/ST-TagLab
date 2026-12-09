@@ -26,7 +26,6 @@ import {
 import { activeArtistPrompt, activeEndpoint, resolveQualityTags, resolveUndesired, settings } from '@/state/settings';
 import { enabledVibes, updateVibe, vibeList, vibesByIds } from '@/state/vibeList';
 import type {
-  TlbArtistParams,
   TlbHistoryMeta,
   TlbNai,
   TlbVibe,
@@ -72,7 +71,7 @@ export interface GenerateInput {
   /** 负面词覆写;缺省按回落链。 */
   negative?: string;
   /** 出图参数覆写(对比生成:各预设已保存快照);缺省用编辑面 settings.nai。 */
-  params?: Partial<TlbArtistParams>;
+  params?: Partial<TlbNai>;
   /** 指定叠加的 vibe id 集合(对比生成:各预设自己保存的名单);缺省用当前勾选。 */
   vibeIds?: string[];
 }
@@ -88,7 +87,7 @@ function buildParameters(
   artist: string | undefined,
   quality: string | undefined,
   negative: string | undefined,
-  override: Partial<TlbArtistParams> | undefined,
+  override: Partial<TlbNai> | undefined,
   vibes: TlbVibe[],
 ): { params: Record<string, unknown>; size: NaiSize; model: string; eff: TlbNai } {
   // 编辑面 settings.nai 为主,预设参数快照(对比生成)逐字段覆盖
@@ -376,6 +375,43 @@ async function doGenerate(input: GenerateInput, signal?: AbortSignal): Promise<G
       await abortableDelay(waitMs, signal);
     }
   }
+}
+
+/* ============ 账户状态(点数 / V5 额度) ============ */
+
+export interface NaiAccountStatus {
+  /** Anlas 余额(fixed + purchased);第三方站无此接口时为 null。 */
+  anlas: number | null;
+  /** Opus V5 免费生成额度剩余百分比(可 >100);无数据时 null。 */
+  v5Percent: number | null;
+  /** 额度透支。 */
+  v5Negative: boolean;
+}
+
+/** 查询账户点数与 V5 额度。第三方站无订阅接口(404)时返回空值而非报错。 */
+export async function fetchAccountStatus(signal?: AbortSignal): Promise<NaiAccountStatus> {
+  const ep = activeEndpoint();
+  if (!ep.key.trim()) throw new NaiError('请先填写 NAI API Key(或从柏宝绘同步)');
+  const resp = await fetch(naiEndpoint(ep.url, 'user/subscription'), {
+    headers: { Authorization: `Bearer ${ep.key.trim()}` },
+    signal,
+  });
+  if (resp.status === 404) return { anlas: null, v5Percent: null, v5Negative: false };
+  if (!resp.ok) throw await httpError(resp, '查询 NAI 账户失败');
+  const data = (await resp.json().catch(() => null)) as {
+    anlas?: number;
+    trainingStepsLeft?: { fixedTrainingStepsLeft?: number; purchasedTrainingSteps?: number };
+    usage?: { percent?: number; isNegative?: boolean };
+  } | null;
+  const fixed = Number(data?.trainingStepsLeft?.fixedTrainingStepsLeft ?? 0);
+  const purchased = Number(data?.trainingStepsLeft?.purchasedTrainingSteps ?? 0);
+  const anlas = typeof data?.anlas === 'number' ? data.anlas : fixed + purchased;
+  const v5Percent = typeof data?.usage?.percent === 'number' ? data.usage.percent : null;
+  return {
+    anlas: Number.isFinite(anlas) ? anlas : null,
+    v5Percent,
+    v5Negative: data?.usage?.isNegative === true,
+  };
 }
 
 /* ============ 连接测试 ============ */
