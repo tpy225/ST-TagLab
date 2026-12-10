@@ -390,17 +390,33 @@ export interface NaiAccountStatus {
   reason?: string;
 }
 
+/** 账户接口候选 URL:官方是 `/user/subscription`(不带 /ai);第三方站也可能是 `/ai/user/subscription`。 */
+function accountUrls(url: string): string[] {
+  const base = url.trim().replace(/\/+$/, '').replace(/\/ai$/i, '');
+  if (!base) throw new Error('请先填写 NAI 接口地址');
+  return [`${base}/user/subscription`, `${base}/ai/user/subscription`];
+}
+
 /** 查询账户点数与 V5 额度。第三方站无订阅接口(404)时返回空值而非报错。 */
 export async function fetchAccountStatus(signal?: AbortSignal): Promise<NaiAccountStatus> {
   const ep = activeEndpoint();
   if (!ep.key.trim()) throw new NaiError('请先填写 NAI API Key(或从柏宝绘同步)');
-  const url = naiEndpoint(ep.url, 'user/subscription');
-  const resp = await fetch(url, {
-    headers: { Authorization: `Bearer ${ep.key.trim()}` },
-    signal,
-  });
-  if (resp.status === 404) {
-    console.info('[TagLab] 账户接口 404(第三方站未提供):', url);
+  const candidates = accountUrls(ep.url);
+  let resp: Response | null = null;
+  let url = '';
+  for (const candidate of candidates) {
+    url = candidate;
+    const r = await fetch(candidate, {
+      headers: { Authorization: `Bearer ${ep.key.trim()}`, Accept: 'application/json' },
+      signal,
+    });
+    if (r.status !== 404) {
+      resp = r;
+      break;
+    }
+  }
+  if (!resp) {
+    console.info('[TagLab] 账户接口 404(第三方站未提供):', candidates.join(' / '));
     return { anlas: null, v5Percent: null, v5Negative: false, reason: '此站點未提供訂閱接口(404)' };
   }
   if (!resp.ok) throw await httpError(resp, '查询 NAI 账户失败');
@@ -459,11 +475,15 @@ export async function testConnection(
   const key = override?.key ?? saved.key;
   const signal = override?.signal;
   if (!key.trim()) throw new NaiError('请先填写 API Key');
-  const resp = await fetch(naiEndpoint(url, 'user/subscription'), {
-    headers: { Authorization: `Bearer ${key.trim()}` },
-    signal,
-  });
-  if (resp.status === 404) return '地址可达,但无订阅接口(第三方站);请以实际生图验证';
+  let resp: Response | null = null;
+  for (const candidate of accountUrls(url)) {
+    const r = await fetch(candidate, { headers: { Authorization: `Bearer ${key.trim()}`, Accept: 'application/json' }, signal });
+    if (r.status !== 404) {
+      resp = r;
+      break;
+    }
+  }
+  if (!resp) return '地址可达,但无订阅接口(第三方站);请以实际生图验证';
   if (!resp.ok) throw await httpError(resp, '连接 NAI 失败');
   const data = (await resp.json().catch(() => null)) as {
     tier?: number;
