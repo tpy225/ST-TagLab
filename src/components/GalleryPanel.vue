@@ -40,6 +40,7 @@ async function refreshAccount(): Promise<void> {
     account.anlas = st.anlas;
     account.v5 = st.v5Percent;
     account.v5Negative = st.v5Negative;
+    if (!st.anlas && !st.v5Percent && st.reason) account.error = st.reason;
   } catch (e) {
     account.error = e instanceof Error ? e.message : String(e);
   } finally {
@@ -271,6 +272,7 @@ function openBatchWatermark(): void {
       <button class="tlb-gal__statrefresh" title="重新整理帳戶狀態" @click="refreshAccount">
         <Icon name="refresh" :size="12" :spin="account.loading" />
       </button>
+      <span v-if="account.error" class="tlb-gal__staterror" :title="account.error">{{ account.error }}</span>
     </div>
 
     <!-- 工具栏 -->
@@ -453,6 +455,13 @@ function openBatchWatermark(): void {
 
 .tlb-gal__stat--danger b {
   color: var(--tlb-danger);
+}
+
+.tlb-gal__staterror {
+  flex-basis: 100%;
+  font-size: 11px;
+  color: var(--tlb-danger);
+  opacity: 0.9;
 }
 
 .tlb-gal__statrefresh {

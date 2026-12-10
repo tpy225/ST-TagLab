@@ -386,31 +386,66 @@ export interface NaiAccountStatus {
   v5Percent: number | null;
   /** 额度透支。 */
   v5Negative: boolean;
+  /** 取不到数据时的原因(用于状态栏提示)。 */
+  reason?: string;
 }
 
 /** 查询账户点数与 V5 额度。第三方站无订阅接口(404)时返回空值而非报错。 */
 export async function fetchAccountStatus(signal?: AbortSignal): Promise<NaiAccountStatus> {
   const ep = activeEndpoint();
   if (!ep.key.trim()) throw new NaiError('请先填写 NAI API Key(或从柏宝绘同步)');
-  const resp = await fetch(naiEndpoint(ep.url, 'user/subscription'), {
+  const url = naiEndpoint(ep.url, 'user/subscription');
+  const resp = await fetch(url, {
     headers: { Authorization: `Bearer ${ep.key.trim()}` },
     signal,
   });
-  if (resp.status === 404) return { anlas: null, v5Percent: null, v5Negative: false };
+  if (resp.status === 404) {
+    console.info('[TagLab] 账户接口 404(第三方站未提供):', url);
+    return { anlas: null, v5Percent: null, v5Negative: false, reason: '此站點未提供訂閱接口(404)' };
+  }
   if (!resp.ok) throw await httpError(resp, '查询 NAI 账户失败');
-  const data = (await resp.json().catch(() => null)) as {
-    anlas?: number;
-    trainingStepsLeft?: { fixedTrainingStepsLeft?: number; purchasedTrainingSteps?: number };
-    usage?: { percent?: number; isNegative?: boolean };
-  } | null;
-  const fixed = Number(data?.trainingStepsLeft?.fixedTrainingStepsLeft ?? 0);
-  const purchased = Number(data?.trainingStepsLeft?.purchasedTrainingSteps ?? 0);
-  const anlas = typeof data?.anlas === 'number' ? data.anlas : fixed + purchased;
-  const v5Percent = typeof data?.usage?.percent === 'number' ? data.usage.percent : null;
+  const raw = (await resp.text().catch(() => '')) || '';
+  let data: Record<string, unknown> | null = null;
+  try {
+    data = JSON.parse(raw) as Record<string, unknown>;
+  } catch {
+    /* 非 JSON */
+  }
+  console.info('[TagLab] 账户原始响应', url, resp.status, raw.slice(0, 500));
+  if (!data) return { anlas: null, v5Percent: null, v5Negative: false, reason: '回應非 JSON' };
+
+  // 兼容 camelCase / snake_case / 嵌套 subscription 的返回
+  const pick = (...keys: string[]): unknown => {
+    for (const k of keys) {
+      const v = data?.[k];
+      if (v !== undefined && v !== null) return v;
+    }
+    return undefined;
+  };
+  const asObj = (v: unknown): Record<string, unknown> | undefined =>
+    v && typeof v === 'object' ? (v as Record<string, unknown>) : undefined;
+
+  const sub = asObj(pick('subscription'));
+  const steps = asObj(pick('trainingStepsLeft', 'training_steps_left')) ?? asObj(sub?.trainingStepsLeft) ?? asObj(sub?.training_steps_left);
+  const usage = asObj(pick('usage')) ?? asObj(sub?.usage);
+
+  const anlasDirect = pick('anlas', 'trainingSteps', 'training_steps');
+  const fixed = Number(steps?.fixedTrainingStepsLeft ?? steps?.fixed_training_steps_left ?? 0);
+  const purchased = Number(steps?.purchasedTrainingSteps ?? steps?.purchased_training_steps ?? 0);
+  const anlas = typeof anlasDirect === 'number' ? anlasDirect : fixed + purchased;
+
+  const percentRaw = pick('usagePercent', 'usage_percent') ?? usage?.percent ?? usage?.percentage;
+  const percentNum = Number(percentRaw);
+  const v5Percent = percentRaw === undefined || percentRaw === null || !Number.isFinite(percentNum) ? null : percentNum;
+
+  const reasons: string[] = [];
+  if (!Number.isFinite(anlas)) reasons.push('找不到點數欄位');
+  if (v5Percent === null) reasons.push('找不到 V5 額度欄位');
   return {
     anlas: Number.isFinite(anlas) ? anlas : null,
     v5Percent,
-    v5Negative: data?.usage?.isNegative === true,
+    v5Negative: (pick('isNegative', 'is_negative') ?? usage?.isNegative ?? usage?.is_negative) === true,
+    reason: reasons.length ? reasons.join(';') : undefined,
   };
 }
 
